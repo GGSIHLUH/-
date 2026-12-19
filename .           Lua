@@ -1,0 +1,1503 @@
+--[[
+	MELOW UI LIBRARY v2.0
+	Dev: Melow Hub | Discord: https://discord.gg/qEksRD44Sg
+	Fitur: Key System (Melow-xxxx) | 25 Tema | Icon Lucide | Floating Pill | Search | Webhook (execute + report bug)
+	       Discord member online/offline | Masa key | Config save/load
+	Element: Toggle, Button, Slider, Dropdown, MultiDropdown, Finder, Input(Textbox), Keybind, ColorPicker, Label, Paragraph, Section
+	CATATAN: belum diuji langsung di Roblox. Icon Lucide dimuat dari loader luar (lihat Melow.Config.IconSource);
+	         kalau loader gagal, icon diganti simbol teks supaya UI tetap jalan.
+]]
+local Players = game:GetService("Players")
+local TweenService = game:GetService("TweenService")
+local UIS = game:GetService("UserInputService")
+local RunService = game:GetService("RunService")
+local HttpService = game:GetService("HttpService")
+local Stats = game:GetService("Stats")
+local Marketplace = game:GetService("MarketplaceService")
+local LP = Players.LocalPlayer
+local env = (getgenv and getgenv()) or _G
+
+if env.__MelowLib and type(env.__MelowLib.Destroy) == "function" then pcall(function() env.__MelowLib:Destroy() end) end
+
+local Melow = {}
+Melow.__index = Melow
+Melow.Version = "2.0.0"
+
+-- ============================================================ CONFIG
+Melow.Config = {
+	Prefix        = "Melow-",            -- key wajib diawali ini
+	MinKeyLength  = 10,
+	KeyDuration   = 24 * 3600,           -- masa aktif key (detik). 0 = tanpa batas
+	GetKeyLink    = "https://melow-getkey.netlify.app/",
+	PremiumLink   = "https://melow-getkey.netlify.app/",
+	Discord       = "https://discord.gg/qEksRD44Sg",
+	DiscordCode   = "qEksRD44Sg",
+	Logo          = "rbxassetid://71806996756637",
+	Folder        = "MelowHub",
+	Analytics     = true,                -- kirim sinyal execute ke webhook (matikan: false)
+	Webhooks = {
+		Execute = "https://discord.com/api/webhooks/1582552042616922225/hgLaoiv_4CSyRqdU2M1yl6uP4LdqJ89hfM4qeP6KmlebBk_dYvjCBBVNfVZ3ti7EOK-m",
+		Report  = "https://discord.com/api/webhooks/1583634405245722796/F1seTCsTocoe5VIxDRp0boVKvqYTo2YTL9YxlZiFs60ZZt-SwETq1FWuzvlWhETW8ymV",
+	},
+	-- loader icon Lucide (harus mengembalikan tabel dengan fungsi Icon(name)). Bisa kamu ganti sendiri.
+	IconSource    = "https://raw.githubusercontent.com/Footagesus/Icons/main/Main-v2.lua",
+}
+
+-- ============================================================ UTIL
+local function new(class, props, parent)
+	local o = Instance.new(class)
+	if props then for k, v in pairs(props) do o[k] = v end end
+	if parent then o.Parent = parent end
+	return o
+end
+local function round(o, r) return new("UICorner", { CornerRadius = UDim.new(0, r) }, o) end
+local function stroke(o, color, th, tr)
+	return new("UIStroke", { Color = color or Color3.new(1, 1, 1), Thickness = th or 1, Transparency = tr or 0, ApplyStrokeMode = Enum.ApplyStrokeMode.Border }, o)
+end
+local function pad(o, t, r, b, l)
+	return new("UIPadding", { PaddingTop = UDim.new(0, t or 0), PaddingRight = UDim.new(0, r or 0), PaddingBottom = UDim.new(0, b or 0), PaddingLeft = UDim.new(0, l or 0) }, o)
+end
+local function tw(o, props, t, style, dir)
+	local x = TweenService:Create(o, TweenInfo.new(t or 0.2, style or Enum.EasingStyle.Quint, dir or Enum.EasingDirection.Out), props)
+	x:Play()
+	return x
+end
+local function rndName(n) local s = {} for i = 1, n do s[i] = string.char(math.random(97, 122)) end return table.concat(s) end
+local function safe(cb, ...)
+	if type(cb) ~= "function" then return end
+	local ok, err = pcall(cb, ...)
+	if not ok then warn("[Melow] callback error: " .. tostring(err)) end
+end
+local function guiParent()
+	local ok, p = pcall(function() return (gethui and gethui()) or game:GetService("CoreGui") end)
+	if ok and p then return p end
+	return LP:WaitForChild("PlayerGui")
+end
+local function newGui(name)
+	local g = new("ScreenGui", { Name = name or rndName(10), ResetOnSpawn = false, IgnoreGuiInset = true, DisplayOrder = 9999, ZIndexBehavior = Enum.ZIndexBehavior.Sibling })
+	pcall(function() if syn and syn.protect_gui then syn.protect_gui(g) end end)
+	g.Parent = guiParent()
+	return g
+end
+local function viewport()
+	local cam = workspace.CurrentCamera
+	return cam and cam.ViewportSize or Vector2.new(1280, 720)
+end
+local function copy(text)
+	local f = setclipboard or toclipboard or (syn and syn.write_clipboard)
+	if f then pcall(f, text) return true end
+	return false
+end
+local function httpGet(url)
+	local ok, res = pcall(function() return game:HttpGet(url) end)
+	if ok and type(res) == "string" then return res end
+	local req = (syn and syn.request) or request or http_request or (http and http.request)
+	if req then
+		local ok2, r = pcall(req, { Url = url, Method = "GET" })
+		if ok2 and r and r.Body then return r.Body end
+	end
+end
+local function fs(fn, ...)
+	if type(fn) ~= "function" then return nil end
+	local ok, r = pcall(fn, ...)
+	if ok then return r end
+end
+local function ensureFolder()
+	if makefolder and isfolder and not isfolder(Melow.Config.Folder) then pcall(makefolder, Melow.Config.Folder) end
+end
+
+-- ============================================================ TEMA (25)
+local function C(h) return Color3.fromHex(h) end
+local Themes, ThemeOrder = {}, {}
+local function T(name, bg, panel, card, a, b, mid, light)
+	local cardC = C(card)
+	local ac, bc = C(a), C(b)
+	Themes[name] = {
+		Name = name, Bg = C(bg), Panel = C(panel), Card = cardC,
+		Stroke = cardC:Lerp(light and Color3.new(0, 0, 0) or Color3.new(1, 1, 1), 0.14),
+		Text = light and C("#1b1f2e") or C("#f1f4ff"),
+		Sub = light and C("#5d6480") or C("#9aa3c0"),
+		A = ac, B = bc, Mid = mid and C(mid) or ac:Lerp(bc, 0.5), Light = light or false,
+	}
+	table.insert(ThemeOrder, name)
+end
+-- default: campuran biru muda - ungu muda - pink muda
+T("Melow",        "#0e1220", "#121829", "#182036", "#8fd0ff", "#ffb3dd", "#c4a8ff")
+T("Midnight",     "#0b0e17", "#10141f", "#161b2a", "#5b8cff", "#8a6bff")
+T("Maru Teal",    "#0d1519", "#101c22", "#15262d", "#5ff0c8", "#3fc5b0")
+T("Ocean",        "#08131f", "#0b1a2a", "#102338", "#38bdf8", "#2563eb")
+T("Sunset",       "#1a1014", "#20141a", "#291a22", "#ff8a5c", "#ff4d8d")
+T("Rose",         "#1a0f16", "#20131c", "#291a25", "#ff7eb6", "#ff4f9a")
+T("Lavender",     "#15112a", "#1a1534", "#221c42", "#c4a7ff", "#8b7bff")
+T("Mint",         "#0d1a16", "#102019", "#162a22", "#7dffc4", "#3ddc97")
+T("Crimson",      "#1a0c0e", "#201013", "#2a1519", "#ff5a5f", "#c81d4e")
+T("Gold",         "#1a160c", "#201b10", "#2a2315", "#ffd166", "#f59e0b")
+T("Emerald",      "#0a1a12", "#0e2017", "#142a1f", "#34d399", "#059669")
+T("Cyber",        "#0a0a14", "#0f0f1c", "#161628", "#00f0ff", "#ff00e5")
+T("Neon Purple",  "#0f0a1c", "#150e26", "#1d1433", "#b967ff", "#ff6ec7")
+T("Aqua",         "#0a1820", "#0d1f29", "#132935", "#5ff5ff", "#4aa8ff")
+T("Coral",        "#1b1112", "#22171a", "#2c1f22", "#ff9a8b", "#ff6a88")
+T("Peach",        "#1c1411", "#231a16", "#2d221d", "#ffc09f", "#ffa6c1")
+T("Slate",        "#12151a", "#171b22", "#1f242d", "#94a3b8", "#64748b")
+T("Graphite",     "#111111", "#171717", "#1f1f1f", "#e5e5e5", "#9ca3af")
+T("Forest",       "#0d170f", "#111e14", "#17281b", "#a3e635", "#16a34a")
+T("Sakura",       "#1d1219", "#24171f", "#2e1f29", "#ffc2e2", "#ffa0c5")
+T("Galaxy",       "#0b0716", "#110b20", "#19112e", "#7c3aed", "#2dd4bf")
+T("Ice",          "#0c1620", "#101d2a", "#162736", "#bfe9ff", "#7cc4ff")
+T("Amber",        "#1a1208", "#21170b", "#2b1e10", "#ffb347", "#ff7f50")
+T("Snow",         "#f3f5fb", "#ffffff", "#eef1f9", "#6c8cff", "#c084fc", nil, true)
+T("Cotton Candy", "#fff5fb", "#ffffff", "#fdeaf5", "#7fd4ff", "#ffa8d8", "#d6b4ff", true)
+Melow.Themes, Melow.ThemeOrder = Themes, ThemeOrder
+local THEME_ALIAS = { Blue = "Ocean", Purple = "Lavender", Pink = "Rose", Teal = "Maru Teal", Green = "Emerald", Red = "Crimson", Default = "Melow" }
+
+local Theme = Themes.Melow
+local subs = {}
+local function col(o, props, anim)
+	if anim then tw(o, props, 0.25) else for k, v in pairs(props) do o[k] = v end end
+end
+local function reg(owner, fn)
+	fn(Theme, false)
+	subs[#subs + 1] = { o = owner, f = fn }
+end
+local function setTheme(name)
+	name = THEME_ALIAS[name] or name
+	local t = Themes[name]
+	if not t then return false end
+	Theme = t
+	local alive = {}
+	for _, s in ipairs(subs) do
+		if not s.o or s.o.Parent then alive[#alive + 1] = s; pcall(s.f, t, true) end
+	end
+	subs = alive
+	return true
+end
+local function gradSeq(t) return ColorSequence.new({ ColorSequenceKeypoint.new(0, t.A), ColorSequenceKeypoint.new(0.5, t.Mid), ColorSequenceKeypoint.new(1, t.B) }) end
+local function accentGradient(owner, rotation)
+	local g = new("UIGradient", { Rotation = rotation or 0 }, owner)
+	reg(g, function(t) g.Color = gradSeq(t) end)
+	return g
+end
+
+-- ============================================================ ICON (Lucide)
+local GLYPH = {
+	["house"] = "⌂", ["home"] = "⌂", ["settings"] = "⚙", ["search"] = "⌕", ["x"] = "✕", ["check"] = "✓", ["chevron-down"] = "⌄",
+	["palette"] = "◐", ["info"] = "ⓘ", ["swords"] = "⚔", ["sword"] = "⚔", ["star"] = "★", ["user"] = "☺", ["users"] = "☺",
+	["circle-check"] = "✓", ["circle-x"] = "✕", ["triangle-alert"] = "!", ["key-round"] = "⚿", ["key"] = "⚿", ["bug"] = "✱",
+	["send"] = "➤", ["copy"] = "⧉", ["refresh-cw"] = "↻", ["eye"] = "◉", ["zap"] = "ϟ", ["package"] = "▣", ["menu"] = "≡",
+}
+local DARK_TXT = Color3.fromRGB(14, 18, 30)
+local iconLib, iconTried
+local iconCache = {}
+local function loadIconLib()
+	if iconTried then return iconLib end
+	iconTried = true
+	local src = httpGet(Melow.Config.IconSource)
+	if src then
+		local ok, lib = pcall(function() return loadstring(src)() end)
+		if ok and type(lib) == "table" then
+			pcall(function() if lib.SetIconsType then lib.SetIconsType("lucide") end end)
+			iconLib = lib
+		end
+	end
+	return iconLib
+end
+local function asImage(v)
+	if type(v) == "number" then return "rbxassetid://" .. v end
+	v = tostring(v)
+	if tonumber(v) then return "rbxassetid://" .. v end
+	return v
+end
+local function resolveIcon(name)
+	if not name or name == "" then return nil end
+	if iconCache[name] ~= nil then return iconCache[name] or nil end
+	local res = false
+	if type(name) == "number" or tostring(name):find("rbxasset") or tonumber(tostring(name)) then
+		res = { Image = asImage(name) }
+	else
+		local lib = loadIconLib()
+		if lib then
+			local ok, r = pcall(function()
+				if lib.Icon then return lib.Icon(name) end
+				if lib.GetIcon then return lib.GetIcon(name) end
+			end)
+			if ok and r then
+				if type(r) == "table" then
+					local img = r[1] or r.Image or r.Id or r.Url
+					local d = r[2] or r
+					local size = d.ImageRectSize or d.Size
+					local off = d.ImageRectPosition or d.ImageRectOffset or d.Position
+					if img then res = { Image = asImage(img), Size = size, Offset = off } end
+				elseif type(r) == "string" or type(r) == "number" then
+					res = { Image = asImage(r) }
+				end
+			end
+		end
+	end
+	iconCache[name] = res
+	return res or nil
+end
+Melow.SetIconProvider = function(fn) -- fn(name) -> {Image=, Size=, Offset=}
+	iconLib = { Icon = function(n) local r = fn(n) return r and { r.Image, { ImageRectSize = r.Size, ImageRectPosition = r.Offset } } end }
+	iconTried = true
+	table.clear(iconCache)
+end
+local function icon(parent, name, size, ckey, props)
+	local img = new("ImageLabel", { BackgroundTransparency = 1, Size = UDim2.fromOffset(size, size), ScaleType = Enum.ScaleType.Fit }, parent)
+	if props then for k, v in pairs(props) do img[k] = v end end
+	local data = resolveIcon(name)
+	local lbl
+	if data then
+		img.Image = data.Image
+		if data.Size then img.ImageRectSize = data.Size end
+		if data.Offset then img.ImageRectOffset = data.Offset end
+	else
+		lbl = new("TextLabel", { BackgroundTransparency = 1, Size = UDim2.fromScale(1, 1), Text = GLYPH[name or ""] or "•", Font = Enum.Font.GothamBold, TextSize = math.max(size - 4, 10) }, img)
+	end
+	reg(img, function(t, a)
+		local c = (ckey == "_dark") and DARK_TXT or t[ckey or "Sub"]
+		col(img, { ImageColor3 = c }, a)
+		if lbl then col(lbl, { TextColor3 = c }, a) end
+	end)
+	return img
+end
+
+-- ============================================================ WEBHOOK
+local function postWebhook(url, payload)
+	local req = (syn and syn.request) or request or http_request or (http and http.request)
+	if not req or type(url) ~= "string" or not url:find("^https://") then return false end
+	payload.allowed_mentions = { parse = {} }
+	local ok, res = pcall(req, { Url = url, Method = "POST", Headers = { ["Content-Type"] = "application/json" }, Body = HttpService:JSONEncode(payload) })
+	return ok and res ~= nil and (res.StatusCode == nil or res.StatusCode < 300)
+end
+local function clip(s, n) s = tostring(s or ""); if #s > n then return s:sub(1, n - 3) .. "..." end return s end
+local function gameName()
+	local ok, info = pcall(function() return Marketplace:GetProductInfo(game.PlaceId) end)
+	return (ok and info and info.Name) or tostring(game.PlaceId)
+end
+local function executorName()
+	local ok, a, b = pcall(function() return identifyexecutor and identifyexecutor() end)
+	if ok and a then return tostring(a) .. (b and (" " .. tostring(b)) or "") end
+	return "unknown"
+end
+function Melow:SendExecute(hubName)
+	if not Melow.Config.Analytics then return end
+	postWebhook(Melow.Config.Webhooks.Execute, { username = "Melow Hub", embeds = { {
+		title = "Script Executed",
+		color = 0x8FD0FF,
+		fields = {
+			{ name = "Hub", value = clip(hubName or "Melow Hub", 60), inline = true },
+			{ name = "Player", value = clip(LP.Name .. " (" .. LP.DisplayName .. ")", 80), inline = true },
+			{ name = "UserId", value = tostring(LP.UserId), inline = true },
+			{ name = "Game", value = clip(gameName(), 100), inline = true },
+			{ name = "PlaceId", value = tostring(game.PlaceId), inline = true },
+			{ name = "Executor", value = clip(executorName(), 60), inline = true },
+			{ name = "Lib", value = "v" .. Melow.Version, inline = true },
+		},
+		timestamp = DateTime.now():ToIsoDate(),
+	} } })
+end
+local lastReport = 0
+function Melow:SendReport(feature, text, hubName)
+	if os.clock() - lastReport < 30 then return false, "Tunggu 30 detik sebelum kirim report lagi" end
+	text = tostring(text or "")
+	if #text < 5 then return false, "Jelaskan bug-nya dulu (min 5 huruf)" end
+	lastReport = os.clock()
+	local ok = postWebhook(Melow.Config.Webhooks.Report, { username = "Melow Bug Report", embeds = { {
+		title = "Bug Report",
+		color = 0xFF5A6E,
+		description = clip(text, 900),
+		fields = {
+			{ name = "Fitur", value = clip(feature or "-", 100), inline = true },
+			{ name = "Hub", value = clip(hubName or "Melow Hub", 60), inline = true },
+			{ name = "Player", value = clip(LP.Name, 60), inline = true },
+			{ name = "Game", value = clip(gameName(), 100), inline = true },
+			{ name = "Executor", value = clip(executorName(), 60), inline = true },
+		},
+		timestamp = DateTime.now():ToIsoDate(),
+	} } })
+	if not ok then lastReport = 0 return false, "Gagal kirim (executor tidak mendukung request?)" end
+	return true
+end
+
+-- ============================================================ DISCORD (member / online / offline)
+function Melow:FetchDiscord()
+	local body = httpGet("https://discord.com/api/v9/invites/" .. Melow.Config.DiscordCode .. "?with_counts=true")
+	if not body then return nil end
+	local ok, d = pcall(function() return HttpService:JSONDecode(body) end)
+	if not ok or type(d) ~= "table" then return nil end
+	local members, online = d.approximate_member_count, d.approximate_presence_count
+	if not members then return nil end
+	return { Name = d.guild and d.guild.name or "Discord", Members = members, Online = online or 0, Offline = math.max(members - (online or 0), 0) }
+end
+
+-- ============================================================ TOAST
+local function makeToaster(gui, enabledFn)
+	local holder = new("Frame", { BackgroundTransparency = 1, AnchorPoint = Vector2.new(1, 1), Position = UDim2.new(1, -14, 1, -14), Size = UDim2.fromOffset(292, 420), ZIndex = 30 }, gui)
+	new("UIListLayout", { SortOrder = Enum.SortOrder.LayoutOrder, VerticalAlignment = Enum.VerticalAlignment.Bottom, HorizontalAlignment = Enum.HorizontalAlignment.Right, Padding = UDim.new(0, 8) }, holder)
+	local n = 0
+	return function(o)
+		if enabledFn and not enabledFn() then return end
+		o = type(o) == "table" and o or { Title = tostring(o) }
+		local typ = o.Type or "info"
+		local dur = o.Duration or 4
+		local colr = ({ success = Color3.fromRGB(80, 220, 150), error = Color3.fromRGB(255, 90, 110), warning = Color3.fromRGB(255, 190, 80) })[typ] or Theme.A
+		local iname = ({ success = "circle-check", error = "circle-x", warning = "triangle-alert" })[typ] or "info"
+		n += 1
+		local wrap = new("Frame", { BackgroundTransparency = 1, Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y, LayoutOrder = n }, holder)
+		local card = new("Frame", { BackgroundColor3 = Theme.Panel, Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y, Position = UDim2.new(1, 320, 0, 0), ClipsDescendants = true }, wrap)
+		round(card, 12)
+		stroke(card, colr, 1.2, 0.35)
+		local ic = icon(card, o.Icon or iname, 20, nil, { Position = UDim2.fromOffset(12, 12) })
+		ic.ImageColor3 = colr
+		local box = new("Frame", { BackgroundTransparency = 1, Position = UDim2.fromOffset(42, 0), Size = UDim2.new(1, -52, 0, 0), AutomaticSize = Enum.AutomaticSize.Y }, card)
+		new("UIListLayout", { SortOrder = Enum.SortOrder.LayoutOrder, Padding = UDim.new(0, 2) }, box)
+		pad(box, 11, 0, 14, 0)
+		new("TextLabel", { BackgroundTransparency = 1, Size = UDim2.new(1, 0, 0, 18), Text = tostring(o.Title or "Melow"), Font = Enum.Font.GothamBold, TextSize = 13, TextColor3 = Theme.Text, TextXAlignment = Enum.TextXAlignment.Left, LayoutOrder = 1 }, box)
+		if o.Description and o.Description ~= "" then
+			new("TextLabel", { BackgroundTransparency = 1, Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y, Text = tostring(o.Description), Font = Enum.Font.Gotham, TextSize = 12, TextColor3 = Theme.Sub, TextWrapped = true, TextXAlignment = Enum.TextXAlignment.Left, LayoutOrder = 2 }, box)
+		end
+		local bar = new("Frame", { BackgroundColor3 = colr, BorderSizePixel = 0, Position = UDim2.new(0, 0, 1, -2), Size = UDim2.new(1, 0, 0, 2) }, card)
+		tw(card, { Position = UDim2.new(0, 0, 0, 0) }, 0.35, Enum.EasingStyle.Back)
+		tw(bar, { Size = UDim2.new(0, 0, 0, 2) }, dur, Enum.EasingStyle.Linear)
+		task.delay(dur, function()
+			if not card.Parent then return end
+			local t2 = tw(card, { Position = UDim2.new(1, 320, 0, 0) }, 0.3)
+			t2.Completed:Wait()
+			wrap:Destroy()
+		end)
+	end
+end
+
+-- ============================================================ ELEMENTS (Tab)
+local Tab = {}
+Tab.__index = Tab
+function Tab:NextOrder() self.order += 1 return self.order end
+
+
+-- kartu dasar: [icon] Judul / penjelasan ......... [kontrol di kanan]
+local function cardBase(tab, o, controlW)
+	local card = new("Frame", { BorderSizePixel = 0, Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y, LayoutOrder = tab:NextOrder() }, tab.Page)
+	round(card, 12)
+	local st = stroke(card)
+	reg(card, function(t, a) col(card, { BackgroundColor3 = t.Card }, a); col(st, { Color = t.Stroke }, a) end)
+	local x = 14
+	if o.Icon then
+		icon(card, o.Icon, 20, "A", { AnchorPoint = Vector2.new(0, 0.5), Position = UDim2.new(0, 14, 0.5, 0) })
+		x = 46
+	end
+	local rightW = controlW and (controlW + 26) or 14
+	local info = new("Frame", { BackgroundTransparency = 1, Position = UDim2.fromOffset(x, 0), Size = UDim2.new(1, -(x + rightW), 0, 0), AutomaticSize = Enum.AutomaticSize.Y }, card)
+	new("UIListLayout", { SortOrder = Enum.SortOrder.LayoutOrder, Padding = UDim.new(0, 3) }, info)
+	pad(info, 12, 0, 12, 0)
+	local titleL = new("TextLabel", { BackgroundTransparency = 1, Size = UDim2.new(1, 0, 0, 18), Text = tostring(o.Title or ""), Font = Enum.Font.GothamMedium, TextSize = 14, TextXAlignment = Enum.TextXAlignment.Left, TextTruncate = Enum.TextTruncate.AtEnd, LayoutOrder = 1 }, info)
+	local hasDesc = o.Description ~= nil and o.Description ~= ""
+	local descL = new("TextLabel", { BackgroundTransparency = 1, Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y, Text = tostring(o.Description or ""), Font = Enum.Font.Gotham, TextSize = 12, TextWrapped = true, TextXAlignment = Enum.TextXAlignment.Left, TextYAlignment = Enum.TextYAlignment.Top, LayoutOrder = 2, Visible = hasDesc }, info)
+	reg(card, function(t, a) col(titleL, { TextColor3 = t.Text }, a); col(descL, { TextColor3 = t.Sub }, a) end)
+	local ctl
+	if controlW then
+		ctl = new("Frame", { BackgroundTransparency = 1, AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, -14, 0.5, 0), Size = UDim2.fromOffset(controlW, 32) }, card)
+	end
+	return card, { info = info, title = titleL, desc = descL, ctl = ctl }
+end
+
+local function common(tab, card, o, refs)
+	local entry = { card = card, text = ((o.Title or "") .. " " .. (o.Description or "")):lower(), hidden = false, matched = true, title = tostring(o.Title or "") }
+	table.insert(tab.Elements, entry)
+	local obj = { Card = card, Tab = tab }
+	function obj:SetVisible(v) entry.hidden = not v; card.Visible = v and entry.matched end
+	function obj:SetTitle(s) refs.title.Text = tostring(s); entry.title = tostring(s); entry.text = (tostring(s) .. " " .. refs.desc.Text):lower() end
+	function obj:SetDescription(s) s = tostring(s or ""); refs.desc.Text = s; refs.desc.Visible = s ~= "" end
+	function obj:Destroy()
+		for i, e in ipairs(tab.Elements) do if e == entry then table.remove(tab.Elements, i) break end end
+		card:Destroy()
+	end
+	return obj
+end
+local function flagIt(tab, o, obj)
+	if o.Flag and tab.Win then tab.Win.Flags[o.Flag] = obj end
+end
+
+-- ---------- Toggle
+function Tab:CreateToggle(o)
+	o = o or {}
+	local card, refs = cardBase(self, o, 50)
+	local state = o.Default == true
+	local track = new("TextButton", { AutoButtonColor = false, Text = "", AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.fromScale(1, 0.5), Size = UDim2.fromOffset(46, 24), BorderSizePixel = 0 }, refs.ctl)
+	round(track, 12)
+	local tg = accentGradient(track, 0)
+	local knob = new("Frame", { AnchorPoint = Vector2.new(0, 0.5), Size = UDim2.fromOffset(18, 18), BorderSizePixel = 0, Position = UDim2.new(0, 3, 0.5, 0) }, track)
+	round(knob, 9)
+	local obj = common(self, card, o, refs)
+	local function paint(anim)
+		local t = Theme
+		tg.Enabled = state
+		col(track, { BackgroundColor3 = state and Color3.new(1, 1, 1) or t.Stroke }, anim)
+		col(knob, { BackgroundColor3 = state and t.Bg or t.Sub, Position = state and UDim2.new(1, -21, 0.5, 0) or UDim2.new(0, 3, 0.5, 0) }, anim)
+	end
+	reg(track, function(_, a) paint(a) end)
+	function obj:Set(v, silent)
+		v = v and true or false
+		if v == state then return end
+		state = v
+		paint(true)
+		if not silent then safe(o.Callback, state) end
+	end
+	function obj:Get() return state end
+	track.Activated:Connect(function() obj:Set(not state) end)
+	flagIt(self, o, obj)
+	if state and o.CallInit ~= false then task.defer(safe, o.Callback, true) end
+	return obj
+end
+
+-- ---------- Button
+function Tab:CreateButton(o)
+	o = o or {}
+	local card, refs = cardBase(self, o, 108)
+	local b = new("TextButton", { AutoButtonColor = false, AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5), Size = UDim2.fromScale(1, 1), Text = tostring(o.ButtonText or o.Text or "Execute"), Font = Enum.Font.GothamBold, TextSize = 12, TextColor3 = DARK_TXT, BorderSizePixel = 0, BackgroundColor3 = Color3.new(1, 1, 1) }, refs.ctl)
+	round(b, 8)
+	accentGradient(b, 0)
+	local obj = common(self, card, o, refs)
+	function obj:Fire() safe(o.Callback) end
+	function obj:SetText(s) b.Text = tostring(s) end
+	b.Activated:Connect(function()
+		tw(b, { Size = UDim2.fromScale(0.93, 0.86) }, 0.07)
+		task.delay(0.08, function() tw(b, { Size = UDim2.fromScale(1, 1) }, 0.25, Enum.EasingStyle.Back) end)
+		safe(o.Callback)
+	end)
+	return obj
+end
+
+-- ---------- Slider
+function Tab:CreateSlider(o)
+	o = o or {}
+	local win = self.Win
+	local min, max = o.Min or 0, o.Max or 100
+	local inc = o.Increment or 1
+	local val = math.clamp(o.Default or min, min, max)
+	local card, refs = cardBase(self, o, nil)
+	local decimals = 0
+	local s = tostring(inc)
+	local dp = s:find("%.")
+	if dp then decimals = #s - dp end
+	local function fmt(v) return (decimals > 0 and string.format("%." .. decimals .. "f", v) or tostring(math.floor(v + 0.5))) .. (o.Suffix or "") end
+	local valBox = new("TextBox", { BackgroundTransparency = 1, AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, -14, 0, 10), Size = UDim2.fromOffset(80, 22), Font = Enum.Font.GothamBold, TextSize = 13, TextXAlignment = Enum.TextXAlignment.Right, ClearTextOnFocus = true, Text = "" }, card)
+	local row = new("Frame", { BackgroundTransparency = 1, Size = UDim2.new(1, 0, 0, 22), LayoutOrder = 3, Active = true }, refs.info)
+	local bar = new("Frame", { AnchorPoint = Vector2.new(0, 0.5), Position = UDim2.new(0, 0, 0.5, 0), Size = UDim2.new(1, 0, 0, 6), BorderSizePixel = 0 }, row)
+	round(bar, 3)
+	local fill = new("Frame", { Size = UDim2.fromScale(0, 1), BorderSizePixel = 0, BackgroundColor3 = Color3.new(1, 1, 1) }, bar)
+	round(fill, 3)
+	accentGradient(fill, 0)
+	local knob = new("Frame", { AnchorPoint = Vector2.new(0.5, 0.5), Size = UDim2.fromOffset(14, 14), Position = UDim2.fromScale(0, 0.5), BorderSizePixel = 0 }, bar)
+	round(knob, 7)
+	local kst = stroke(knob, nil, 2)
+	reg(bar, function(t, a)
+		col(bar, { BackgroundColor3 = t.Stroke }, a); col(knob, { BackgroundColor3 = t.Text }, a)
+		col(kst, { Color = t.A }, a); col(valBox, { TextColor3 = t.A }, a)
+	end)
+	local obj = common(self, card, o, refs)
+	local function setVal(v, silent)
+		v = math.clamp(math.floor((v - min) / inc + 0.5) * inc + min, min, max)
+		if decimals > 0 then v = tonumber(string.format("%." .. decimals .. "f", v)) end
+		val = v
+		local p = (max == min) and 0 or (v - min) / (max - min)
+		fill.Size = UDim2.fromScale(p, 1)
+		knob.Position = UDim2.fromScale(p, 0.5)
+		valBox.Text = fmt(v)
+		if not silent then safe(o.Callback, v) end
+	end
+	function obj:Set(v, silent) setVal(tonumber(v) or val, silent) end
+	function obj:Get() return val end
+	setVal(val, true)
+	local dragging = false
+	local function fromInput(pos)
+		local w = bar.AbsoluteSize.X
+		if w <= 0 then return end
+		setVal(min + (max - min) * math.clamp((pos.X - bar.AbsolutePosition.X) / w, 0, 1))
+	end
+	row.InputBegan:Connect(function(i)
+		if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then
+			dragging = true
+			self.Page.ScrollingEnabled = false
+			fromInput(i.Position)
+		end
+	end)
+	win:Bind(UIS.InputChanged, function(i)
+		if dragging and (i.UserInputType == Enum.UserInputType.MouseMovement or i.UserInputType == Enum.UserInputType.Touch) then fromInput(i.Position) end
+	end)
+	win:Bind(UIS.InputEnded, function(i)
+		if dragging and (i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch) then
+			dragging = false
+			self.Page.ScrollingEnabled = true
+		end
+	end)
+	valBox.FocusLost:Connect(function()
+		local n = tonumber((valBox.Text:gsub("[^%d%.%-]", "")))
+		setVal(n or val)
+	end)
+	flagIt(self, o, obj)
+	return obj
+end
+
+-- ---------- Dropdown (single / multi / finder)
+local function listPopup(win, anchor, opts, isSel, onPick, multi, searchable)
+	local count = #opts
+	local rowH = 30
+	local listH = count == 0 and 34 or math.min(count * rowH + 8, 200)
+	local searchH = searchable and 40 or 0
+	local width = math.max(anchor.AbsoluteSize.X, 190)
+	win:OpenPopup(anchor, width, listH + searchH, function(pop)
+		local t = Theme
+		local box
+		if searchable then
+			local sb = new("Frame", { Position = UDim2.fromOffset(6, 6), Size = UDim2.new(1, -12, 0, 28), BackgroundColor3 = t.Bg, BorderSizePixel = 0 }, pop)
+			round(sb, 7)
+			icon(sb, "search", 14, "Sub", { Position = UDim2.fromOffset(8, 7) })
+			box = new("TextBox", { BackgroundTransparency = 1, Position = UDim2.fromOffset(28, 0), Size = UDim2.new(1, -34, 1, 0), PlaceholderText = "Search...", Text = "", ClearTextOnFocus = false, Font = Enum.Font.Gotham, TextSize = 12, TextColor3 = t.Text, PlaceholderColor3 = t.Sub, TextXAlignment = Enum.TextXAlignment.Left }, sb)
+		end
+		local sc = new("ScrollingFrame", { BackgroundTransparency = 1, BorderSizePixel = 0, Position = UDim2.fromOffset(0, searchH), Size = UDim2.new(1, 0, 1, -searchH), CanvasSize = UDim2.new(), AutomaticCanvasSize = Enum.AutomaticSize.Y, ScrollBarThickness = 3, ScrollBarImageColor3 = t.A }, pop)
+		new("UIListLayout", { Padding = UDim.new(0, 2), SortOrder = Enum.SortOrder.LayoutOrder }, sc)
+		pad(sc, 4, 6, 4, 6)
+		if count == 0 then
+			new("TextLabel", { BackgroundTransparency = 1, Size = UDim2.new(1, 0, 0, 26), Text = "Tidak ada pilihan", Font = Enum.Font.Gotham, TextSize = 12, TextColor3 = t.Sub }, sc)
+			return
+		end
+		local rows = {}
+		local function build(filter)
+			for _, r in ipairs(rows) do r:Destroy() end
+			table.clear(rows)
+			filter = (filter or ""):lower()
+			for idx, name in ipairs(opts) do
+				if filter == "" or name:lower():find(filter, 1, true) then
+					local row = new("TextButton", { AutoButtonColor = false, Text = "", Size = UDim2.new(1, 0, 0, 28), BackgroundColor3 = t.Stroke, BackgroundTransparency = 1, BorderSizePixel = 0, LayoutOrder = idx }, sc)
+					round(row, 7)
+					local l = new("TextLabel", { BackgroundTransparency = 1, Position = UDim2.fromOffset(10, 0), Size = UDim2.new(1, -38, 1, 0), Text = name, Font = Enum.Font.GothamMedium, TextSize = 12, TextXAlignment = Enum.TextXAlignment.Left, TextTruncate = Enum.TextTruncate.AtEnd }, row)
+					local chk = icon(row, "check", 14, "A", { AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, -10, 0.5, 0) })
+					local function paintRow()
+						local s = isSel(name)
+						l.TextColor3 = s and t.A or t.Text
+						chk.Visible = s
+					end
+					paintRow()
+					row.MouseEnter:Connect(function() tw(row, { BackgroundTransparency = 0.55 }, 0.1) end)
+					row.MouseLeave:Connect(function() tw(row, { BackgroundTransparency = 1 }, 0.1) end)
+					row.Activated:Connect(function()
+						onPick(name)
+						if multi then paintRow() else win:ClosePopup() end
+					end)
+					rows[#rows + 1] = row
+				end
+			end
+		end
+		build("")
+		if box then box:GetPropertyChangedSignal("Text"):Connect(function() build(box.Text) end) end
+	end, true)
+end
+
+local function dropdownCore(tab, o, multi, searchable)
+	o = o or {}
+	local win = tab.Win
+	local card, refs = cardBase(tab, o, 156)
+	local anchor = new("TextButton", { AutoButtonColor = false, Text = "", Size = UDim2.fromScale(1, 1), BorderSizePixel = 0 }, refs.ctl)
+	round(anchor, 8)
+	local st = stroke(anchor)
+	local lbl = new("TextLabel", { BackgroundTransparency = 1, Position = UDim2.fromOffset(10, 0), Size = UDim2.new(1, -34, 1, 0), Font = Enum.Font.GothamMedium, TextSize = 12, TextXAlignment = Enum.TextXAlignment.Left, TextTruncate = Enum.TextTruncate.AtEnd }, anchor)
+	icon(anchor, "chevron-down", 16, "Sub", { AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, -8, 0.5, 0) })
+	reg(anchor, function(t, a) col(anchor, { BackgroundColor3 = t.Bg }, a); col(st, { Color = t.Stroke }, a); col(lbl, { TextColor3 = t.Text }, a) end)
+	local obj = common(tab, card, o, refs)
+	local function options()
+		local l = o.Options
+		if type(l) == "function" then local ok, r = pcall(l); l = ok and r or {} end
+		local out = {}
+		for _, v in ipairs(l or {}) do out[#out + 1] = tostring(v) end
+		return out
+	end
+	local selSingle, selSet = nil, {}
+	local function arr()
+		local out = {}
+		for _, name in ipairs(options()) do if selSet[name] then out[#out + 1] = name end end
+		return out
+	end
+	local function display()
+		if multi then
+			local a = arr()
+			lbl.Text = #a == 0 and (o.Placeholder or "Select...") or table.concat(a, ", ")
+		else
+			lbl.Text = selSingle or (o.Placeholder or "Select...")
+		end
+	end
+	if multi then
+		for _, v in ipairs(o.Default or {}) do selSet[tostring(v)] = true end
+	elseif o.Default ~= nil then
+		selSingle = tostring(o.Default)
+	end
+	display()
+	function obj:Get() if multi then return arr() end return selSingle end
+	function obj:Set(v, silent)
+		if multi then
+			selSet = {}
+			for _, x in ipairs(type(v) == "table" and v or {}) do selSet[tostring(x)] = true end
+		else
+			selSingle = v ~= nil and tostring(v) or nil
+		end
+		display()
+		if not silent then safe(o.Callback, obj:Get()) end
+	end
+	function obj:Refresh(list)
+		o.Options = list
+		if multi then
+			local keep = {}
+			for _, name in ipairs(options()) do if selSet[name] then keep[name] = true end end
+			selSet = keep
+		else
+			local ok = false
+			for _, name in ipairs(options()) do if name == selSingle then ok = true end end
+			if not ok then selSingle = nil end
+		end
+		display()
+	end
+	obj.SetOptions = obj.Refresh
+	anchor.Activated:Connect(function()
+		local opts = options()
+		listPopup(win, anchor, opts, function(n) if multi then return selSet[n] == true end return n == selSingle end, function(n)
+			if multi then
+				selSet[n] = not selSet[n] or nil
+				display()
+				safe(o.Callback, arr())
+			else
+				selSingle = n
+				display()
+				safe(o.Callback, n)
+			end
+		end, multi, searchable or o.Searchable or #opts > 8)
+	end)
+	flagIt(tab, o, obj)
+	return obj
+end
+function Tab:CreateDropdown(o) return dropdownCore(self, o, false, false) end
+function Tab:CreateMultiDropdown(o) return dropdownCore(self, o, true, false) end
+function Tab:CreateFinder(o) return dropdownCore(self, o, false, true) end
+function Tab:CreatePlayerDropdown(o)
+	o = o or {}
+	o.Options = function()
+		local l = {}
+		for _, p in ipairs(Players:GetPlayers()) do if p ~= LP then l[#l + 1] = p.Name end end
+		return l
+	end
+	return dropdownCore(self, o, false, true)
+end
+
+-- ---------- Input / Textbox
+function Tab:CreateInput(o)
+	o = o or {}
+	local card, refs = cardBase(self, o, 156)
+	local box = new("TextBox", { Size = UDim2.fromScale(1, 1), BorderSizePixel = 0, Text = tostring(o.Default or ""), PlaceholderText = o.Placeholder or "Type here...", ClearTextOnFocus = false, Font = Enum.Font.GothamMedium, TextSize = 12, TextXAlignment = Enum.TextXAlignment.Left, TextTruncate = Enum.TextTruncate.AtEnd }, refs.ctl)
+	round(box, 8)
+	pad(box, 0, 8, 0, 10)
+	local st = stroke(box)
+	reg(box, function(t, a) col(box, { BackgroundColor3 = t.Bg, TextColor3 = t.Text, PlaceholderColor3 = t.Sub }, a); col(st, { Color = t.Stroke }, a) end)
+	box.Focused:Connect(function() tw(st, { Color = Theme.A }, 0.15) end)
+	local obj = common(self, card, o, refs)
+	box.FocusLost:Connect(function()
+		tw(st, { Color = Theme.Stroke }, 0.15)
+		local txt = box.Text
+		if o.Numeric then
+			local n = tonumber(txt)
+			if not n then box.Text = "" return end
+			txt = n
+		end
+		safe(o.Callback, txt)
+		if o.ClearOnEnter then box.Text = "" end
+	end)
+	function obj:Get() return box.Text end
+	function obj:Set(v, silent) box.Text = tostring(v or ""); if not silent then safe(o.Callback, box.Text) end end
+	flagIt(self, o, obj)
+	return obj
+end
+Tab.CreateTextbox = Tab.CreateInput
+
+-- ---------- Keybind
+function Tab:CreateKeybind(o)
+	o = o or {}
+	local win = self.Win
+	local card, refs = cardBase(self, o, 96)
+	local key = o.Default
+	local btn = new("TextButton", { AutoButtonColor = false, Size = UDim2.fromScale(1, 1), BorderSizePixel = 0, Font = Enum.Font.GothamBold, TextSize = 12, Text = "" }, refs.ctl)
+	round(btn, 8)
+	local st = stroke(btn)
+	reg(btn, function(t, a) col(btn, { BackgroundColor3 = t.Bg, TextColor3 = t.A }, a); col(st, { Color = t.Stroke }, a) end)
+	local obj = common(self, card, o, refs)
+	local listening = false
+	local function show() btn.Text = key and key.Name or "None" end
+	show()
+	btn.Activated:Connect(function() listening = true; win.Listening = true; btn.Text = "..." end)
+	win:Bind(UIS.InputBegan, function(i, gp)
+		if listening then
+			if i.UserInputType == Enum.UserInputType.Keyboard then
+				listening = false
+				win.Listening = false
+				key = (i.KeyCode ~= Enum.KeyCode.Escape) and i.KeyCode or nil
+				show()
+				safe(o.Changed, key)
+			end
+			return
+		end
+		if gp or UIS:GetFocusedTextBox() then return end
+		if key and i.KeyCode == key then safe(o.Callback, key) end
+	end)
+	function obj:Get() return key end
+	function obj:Set(v, silent)
+		if type(v) == "string" then v = Enum.KeyCode[v] end
+		key = v
+		show()
+		if not silent then safe(o.Changed, key) end
+	end
+	flagIt(self, o, obj)
+	return obj
+end
+
+-- ---------- ColorPicker
+local function hex(c) return string.format("#%02X%02X%02X", math.floor(c.R * 255 + 0.5), math.floor(c.G * 255 + 0.5), math.floor(c.B * 255 + 0.5)) end
+function Tab:CreateColorPicker(o)
+	o = o or {}
+	local win = self.Win
+	local card, refs = cardBase(self, o, 44)
+	local color = o.Default or Color3.fromRGB(255, 255, 255)
+	local sw = new("TextButton", { AutoButtonColor = false, Text = "", Size = UDim2.fromScale(1, 1), BackgroundColor3 = color, BorderSizePixel = 0 }, refs.ctl)
+	round(sw, 8)
+	local st = stroke(sw)
+	reg(sw, function(t, a) col(st, { Color = t.Stroke }, a) end)
+	local obj = common(self, card, o, refs)
+	function obj:Get() return color end
+	function obj:Set(c, silent) color = c; sw.BackgroundColor3 = c; if not silent then safe(o.Callback, c) end end
+	sw.Activated:Connect(function()
+		win:OpenPopup(sw, 212, 182, function(pop)
+			local t = Theme
+			local h, s, v = color:ToHSV()
+			local svBase = new("Frame", { Position = UDim2.fromOffset(9, 9), Size = UDim2.fromOffset(194, 108), BorderSizePixel = 0, BackgroundColor3 = Color3.fromHSV(h, 1, 1), ClipsDescendants = true }, pop)
+			round(svBase, 6)
+			local wf = new("Frame", { Size = UDim2.fromScale(1, 1), BorderSizePixel = 0, BackgroundColor3 = Color3.new(1, 1, 1) }, svBase)
+			new("UIGradient", { Transparency = NumberSequence.new({ NumberSequenceKeypoint.new(0, 0), NumberSequenceKeypoint.new(1, 1) }) }, wf)
+			local bf = new("Frame", { Size = UDim2.fromScale(1, 1), BorderSizePixel = 0, BackgroundColor3 = Color3.new(0, 0, 0) }, svBase)
+			new("UIGradient", { Rotation = 90, Transparency = NumberSequence.new({ NumberSequenceKeypoint.new(0, 1), NumberSequenceKeypoint.new(1, 0) }) }, bf)
+			local cur = new("Frame", { AnchorPoint = Vector2.new(0.5, 0.5), Size = UDim2.fromOffset(12, 12), BackgroundTransparency = 1 }, svBase)
+			round(cur, 6)
+			stroke(cur, Color3.new(1, 1, 1), 2)
+			local hueBar = new("Frame", { Position = UDim2.fromOffset(9, 125), Size = UDim2.fromOffset(194, 12), BorderSizePixel = 0, BackgroundColor3 = Color3.new(1, 1, 1) }, pop)
+			round(hueBar, 6)
+			local kp = {}
+			for i = 0, 6 do kp[#kp + 1] = ColorSequenceKeypoint.new(i / 6, Color3.fromHSV(math.min(i / 6, 0.999), 1, 1)) end
+			new("UIGradient", { Color = ColorSequence.new(kp) }, hueBar)
+			local hcur = new("Frame", { AnchorPoint = Vector2.new(0.5, 0.5), Size = UDim2.fromOffset(6, 16), BackgroundColor3 = Color3.new(1, 1, 1), BorderSizePixel = 0 }, hueBar)
+			round(hcur, 3)
+			stroke(hcur, Color3.new(0, 0, 0), 1, 0.5)
+			local hexBox = new("TextBox", { Position = UDim2.fromOffset(9, 147), Size = UDim2.fromOffset(194, 26), BackgroundColor3 = t.Bg, BorderSizePixel = 0, Font = Enum.Font.GothamBold, TextSize = 12, TextColor3 = t.Text, ClearTextOnFocus = false, Text = hex(color) }, pop)
+			round(hexBox, 7)
+			local function refresh(fire)
+				color = Color3.fromHSV(h, s, v)
+				sw.BackgroundColor3 = color
+				svBase.BackgroundColor3 = Color3.fromHSV(h, 1, 1)
+				cur.Position = UDim2.fromScale(s, 1 - v)
+				hcur.Position = UDim2.fromScale(h, 0.5)
+				hexBox.Text = hex(color)
+				if fire then safe(o.Callback, color) end
+			end
+			refresh(false)
+			local dragSV, dragH = false, false
+			local function upSV(p)
+				s = math.clamp((p.X - svBase.AbsolutePosition.X) / svBase.AbsoluteSize.X, 0, 1)
+				v = 1 - math.clamp((p.Y - svBase.AbsolutePosition.Y) / svBase.AbsoluteSize.Y, 0, 1)
+				refresh(true)
+			end
+			local function upH(p)
+				h = math.clamp((p.X - hueBar.AbsolutePosition.X) / hueBar.AbsoluteSize.X, 0, 0.999)
+				refresh(true)
+			end
+			local function isPress(i) return i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch end
+			svBase.InputBegan:Connect(function(i) if isPress(i) then dragSV = true; upSV(i.Position) end end)
+			hueBar.InputBegan:Connect(function(i) if isPress(i) then dragH = true; upH(i.Position) end end)
+			win:PopupBind(UIS.InputChanged, function(i)
+				if i.UserInputType == Enum.UserInputType.MouseMovement or i.UserInputType == Enum.UserInputType.Touch then
+					if dragSV then upSV(i.Position) elseif dragH then upH(i.Position) end
+				end
+			end)
+			win:PopupBind(UIS.InputEnded, function(i) if isPress(i) then dragSV, dragH = false, false end end)
+			hexBox.FocusLost:Connect(function()
+				local ok, c = pcall(Color3.fromHex, hexBox.Text)
+				if ok and c then h, s, v = c:ToHSV(); refresh(true) else hexBox.Text = hex(color) end
+			end)
+		end)
+	end)
+	flagIt(self, o, obj)
+	return obj
+end
+
+-- ---------- Label / Paragraph / Section / Divider
+function Tab:CreateLabel(o)
+	if type(o) == "string" then o = { Title = o } end
+	o = o or {}
+	o.Title = o.Title or o.Text
+	local card, refs = cardBase(self, o, nil)
+	local obj = common(self, card, o, refs)
+	function obj:Set(s) obj:SetTitle(s) end
+	return obj
+end
+function Tab:CreateParagraph(o) return self:CreateLabel(o) end
+function Tab:CreateSection(o)
+	if type(o) == "string" then o = { Text = o } end
+	o = o or {}
+	local f = new("Frame", { BackgroundTransparency = 1, Size = UDim2.new(1, 0, 0, 26), LayoutOrder = self:NextOrder() }, self.Page)
+	local bar = new("Frame", { BorderSizePixel = 0, Position = UDim2.fromOffset(2, 6), Size = UDim2.fromOffset(3, 14), BackgroundColor3 = Color3.new(1, 1, 1) }, f)
+	round(bar, 2)
+	accentGradient(bar, 90)
+	local l = new("TextLabel", { BackgroundTransparency = 1, Position = UDim2.fromOffset(14, 0), Size = UDim2.new(1, -14, 1, 0), Text = tostring(o.Text or o.Title or ""), Font = Enum.Font.GothamBold, TextSize = 12, TextXAlignment = Enum.TextXAlignment.Left }, f)
+	reg(l, function(t, a) col(l, { TextColor3 = t.Sub }, a) end)
+	table.insert(self.Sections, f)
+	return { Frame = f, SetText = function(_, s) l.Text = tostring(s) end }
+end
+function Tab:CreateDivider()
+	local f = new("Frame", { BackgroundTransparency = 0.5, Size = UDim2.new(1, 0, 0, 1), BorderSizePixel = 0, LayoutOrder = self:NextOrder() }, self.Page)
+	reg(f, function(t, a) col(f, { BackgroundColor3 = t.Stroke }, a) end)
+	table.insert(self.Sections, f)
+	return f
+end
+
+-- ============================================================ WINDOW
+local Win = {}
+Win.__index = Win
+
+function Win:Bind(sig, fn) local c = sig:Connect(fn); table.insert(self.Conns, c); return c end
+function Win:PopupBind(sig, fn) local c = sig:Connect(fn); table.insert(self.PopConns, c); return c end
+function Win:Notify(o) if self._toast then self._toast(o) end end
+
+function Win:ClosePopup()
+	local p = self.PopupObj
+	if not p then return end
+	self.PopupObj = nil
+	for _, c in ipairs(self.PopConns) do pcall(function() c:Disconnect() end) end
+	table.clear(self.PopConns)
+	p.blocker:Destroy()
+	tw(p.pop, { Size = UDim2.fromOffset(p.pop.AbsoluteSize.X, 0) }, 0.12)
+	task.delay(0.14, function() p.pop:Destroy() end)
+end
+
+function Win:OpenPopup(anchor, width, height, build, alignRight)
+	self:ClosePopup()
+	local ov = self.Overlay
+	local blocker = new("TextButton", { Text = "", AutoButtonColor = false, BackgroundTransparency = 1, Size = UDim2.fromScale(1, 1), ZIndex = 1 }, ov)
+	local ap, as, op, ovs = anchor.AbsolutePosition, anchor.AbsoluteSize, ov.AbsolutePosition, ov.AbsoluteSize
+	local x = ap.X - op.X
+	if alignRight then x = x + as.X - width end
+	x = math.clamp(x, 6, math.max(ovs.X - width - 6, 6))
+	local y = ap.Y - op.Y + as.Y + 6
+	if y + height > ovs.Y - 6 then y = ap.Y - op.Y - height - 6 end
+	y = math.max(y, 6)
+	local pop = new("Frame", { Position = UDim2.fromOffset(x, y), Size = UDim2.fromOffset(width, 0), BackgroundColor3 = Theme.Panel, BorderSizePixel = 0, ClipsDescendants = true, ZIndex = 2 }, ov)
+	round(pop, 10)
+	stroke(pop, Theme.Stroke, 1)
+	tw(pop, { Size = UDim2.fromOffset(width, height) }, 0.18)
+	self.PopupObj = { pop = pop, blocker = blocker }
+	blocker.Activated:Connect(function() self:ClosePopup() end)
+	build(pop)
+end
+
+function Win:OpenThemePicker(anchor)
+	self:OpenPopup(anchor, 236, 270, function(pop)
+		local sc = new("ScrollingFrame", { BackgroundTransparency = 1, BorderSizePixel = 0, Size = UDim2.fromScale(1, 1), CanvasSize = UDim2.new(), AutomaticCanvasSize = Enum.AutomaticSize.Y, ScrollBarThickness = 3, ScrollBarImageColor3 = Theme.A }, pop)
+		new("UIListLayout", { Padding = UDim.new(0, 4), SortOrder = Enum.SortOrder.LayoutOrder }, sc)
+		pad(sc, 6, 8, 6, 8)
+		for i, name in ipairs(ThemeOrder) do
+			local th = Themes[name]
+			local row = new("TextButton", { AutoButtonColor = false, Text = "", Size = UDim2.new(1, 0, 0, 34), BackgroundColor3 = th.Card, BorderSizePixel = 0, LayoutOrder = i }, sc)
+			round(row, 8)
+			stroke(row, name == Theme.Name and th.A or th.Stroke, name == Theme.Name and 1.5 or 1)
+			for k, c in ipairs({ th.A, th.Mid, th.B }) do
+				local d = new("Frame", { BackgroundColor3 = c, BorderSizePixel = 0, Position = UDim2.fromOffset(10 + (k - 1) * 15, 11), Size = UDim2.fromOffset(12, 12) }, row)
+				round(d, 6)
+			end
+			new("TextLabel", { BackgroundTransparency = 1, Position = UDim2.fromOffset(60, 0), Size = UDim2.new(1, -70, 1, 0), Text = name, Font = Enum.Font.GothamMedium, TextSize = 12, TextColor3 = th.Text, TextXAlignment = Enum.TextXAlignment.Left }, row)
+			row.Activated:Connect(function() self:SetTheme(name); self:ClosePopup() end)
+		end
+	end, true)
+end
+
+function Win:SetTheme(name)
+	if setTheme(name) then
+		self.ThemeName = Theme.Name
+		if self.ThemeFlag then pcall(function() self.ThemeFlag:Set(Theme.Name, true) end) end
+	end
+end
+
+function Win:SetOpen(v)
+	if self.Destroyed then return end
+	self.Visible = v
+	self:ClosePopup()
+	self._openTok = (self._openTok or 0) + 1
+	local my = self._openTok
+	if v then
+		self.Main.Visible = true
+		tw(self.Main, { GroupTransparency = 0 }, 0.25)
+		tw(self.Scale, { Scale = self.UIScaleVal or 1 }, 0.32, Enum.EasingStyle.Back)
+	else
+		tw(self.Main, { GroupTransparency = 1 }, 0.2)
+		tw(self.Scale, { Scale = (self.UIScaleVal or 1) * 0.92 }, 0.2)
+		task.delay(0.22, function() if self._openTok == my and not self.Visible then self.Main.Visible = false end end)
+	end
+	if self.Dot then col(self.Dot, { BackgroundColor3 = v and Color3.fromRGB(80, 220, 150) or Theme.Sub }, true) end
+end
+function Win:Toggle() self:SetOpen(not self.Visible) end
+
+function Win:Destroy()
+	if self.Destroyed then return end
+	self.Destroyed = true
+	for _, c in ipairs(self.Conns) do pcall(function() c:Disconnect() end) end
+	for _, c in ipairs(self.PopConns) do pcall(function() c:Disconnect() end) end
+	pcall(function() self.Gui:Destroy() end)
+end
+
+-- config
+local function ser(v)
+	if typeof(v) == "Color3" then return { __c = { v.R, v.G, v.B } } end
+	if typeof(v) == "EnumItem" then return { __k = v.Name } end
+	return v
+end
+local function de(v)
+	if type(v) == "table" then
+		if v.__c then return Color3.new(v.__c[1], v.__c[2], v.__c[3]) end
+		if v.__k then return Enum.KeyCode[v.__k] end
+	end
+	return v
+end
+function Win:SaveConfig(name)
+	name = (name and name ~= "") and name or "default"
+	ensureFolder()
+	local data = { __theme = Theme.Name }
+	for f, obj in pairs(self.Flags) do
+		if obj.Get then
+			local ok, v = pcall(obj.Get, obj)
+			if ok and v ~= nil then data[f] = ser(v) end
+		end
+	end
+	local ok, js = pcall(function() return HttpService:JSONEncode(data) end)
+	if not ok or not writefile then return false end
+	return pcall(writefile, Melow.Config.Folder .. "/" .. name .. ".json", js)
+end
+function Win:LoadConfig(name)
+	name = (name and name ~= "") and name or "default"
+	local path = Melow.Config.Folder .. "/" .. name .. ".json"
+	if not (readfile and isfile and isfile(path)) then return false end
+	local ok, data = pcall(function() return HttpService:JSONDecode(readfile(path)) end)
+	if not ok or type(data) ~= "table" then return false end
+	if data.__theme then self:SetTheme(data.__theme) end
+	for f, v in pairs(data) do
+		local obj = self.Flags[f]
+		if obj and obj.Set then pcall(obj.Set, obj, de(v)) end
+	end
+	return true
+end
+
+-- ---------- drag
+local function makeDraggable(win, handle, target, onClick)
+	local dragging, moved, start, startPos = false, false, nil, nil
+	handle.InputBegan:Connect(function(i)
+		if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then
+			dragging, moved, start, startPos = true, false, i.Position, target.Position
+			local c
+			c = i.Changed:Connect(function()
+				if i.UserInputState == Enum.UserInputState.End then
+					c:Disconnect()
+					dragging = false
+					if not moved and onClick then onClick() end
+				end
+			end)
+		end
+	end)
+	win:Bind(UIS.InputChanged, function(i)
+		if dragging and (i.UserInputType == Enum.UserInputType.MouseMovement or i.UserInputType == Enum.UserInputType.Touch) then
+			local d = i.Position - start
+			if d.Magnitude > 6 then moved = true end
+			if moved then target.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + d.X, startPos.Y.Scale, startPos.Y.Offset + d.Y) end
+		end
+	end)
+end
+
+-- ---------- tabs
+function Win:CreateSeparator(o)
+	if type(o) == "string" then o = { Text = o } end
+	o = o or {}
+	self.TabOrder += 1
+	local l = new("TextLabel", { BackgroundTransparency = 1, Size = UDim2.new(1, 0, 0, 24), Text = "  " .. string.upper(tostring(o.Text or "")), Font = Enum.Font.GothamBold, TextSize = 11, TextXAlignment = Enum.TextXAlignment.Left, LayoutOrder = self.TabOrder }, self.TabList)
+	reg(l, function(t, a) col(l, { TextColor3 = t.Sub }, a) end)
+	table.insert(self.Separators, l)
+	return l
+end
+
+function Win:_makeTab(o, system)
+	if type(o) == "string" then o = { Title = o } end
+	o = o or {}
+	self.TabOrder += 1
+	local list = system and self.SysList or self.TabList
+	local btn = new("TextButton", { AutoButtonColor = false, Text = "", Size = UDim2.new(1, 0, 0, 40), BackgroundTransparency = 1, BorderSizePixel = 0, LayoutOrder = self.TabOrder }, list)
+	round(btn, 10)
+	local bar = new("Frame", { AnchorPoint = Vector2.new(0, 0.5), Position = UDim2.new(0, 0, 0.5, 0), Size = UDim2.fromOffset(3, 0), BorderSizePixel = 0, BackgroundColor3 = Color3.new(1, 1, 1) }, btn)
+	round(bar, 2)
+	accentGradient(bar, 90)
+	local ic = icon(btn, o.Icon or "circle", 20, "Sub", { AnchorPoint = Vector2.new(0, 0.5), Position = UDim2.new(0, 16, 0.5, 0) })
+	local lb = new("TextLabel", { BackgroundTransparency = 1, Position = UDim2.fromOffset(46, 0), Size = UDim2.new(1, -52, 1, 0), Text = tostring(o.Title or "Tab"), Font = Enum.Font.GothamMedium, TextSize = 14, TextXAlignment = Enum.TextXAlignment.Left, TextTruncate = Enum.TextTruncate.AtEnd }, btn)
+	local page = new("ScrollingFrame", { Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1, BorderSizePixel = 0, CanvasSize = UDim2.new(), AutomaticCanvasSize = Enum.AutomaticSize.Y, ScrollBarThickness = 3, Visible = false }, self.Pages)
+	pad(page, 12, 14, 16, 14)
+	new("UIListLayout", { SortOrder = Enum.SortOrder.LayoutOrder, Padding = UDim.new(0, 8) }, page)
+	reg(page, function(t) page.ScrollBarImageColor3 = t.A end)
+	local tab = setmetatable({ Win = self, Page = page, Elements = {}, Sections = {}, order = 0, Button = btn, Title = tostring(o.Title or "Tab"), Desc = o.Description or "", System = system }, Tab)
+	function tab:_paint(anim)
+		local sel = self.Win.Current == self
+		col(btn, { BackgroundTransparency = sel and 0 or 1, BackgroundColor3 = Theme.Card }, anim)
+		col(lb, { TextColor3 = sel and Theme.Text or Theme.Sub }, anim)
+		col(ic, { ImageColor3 = sel and Theme.A or Theme.Sub }, anim)
+		tw(bar, { Size = UDim2.fromOffset(3, sel and 18 or 0) }, 0.2)
+	end
+	reg(btn, function(_, a) tab:_paint(a) end)
+	btn.MouseEnter:Connect(function() if self.Current ~= tab then tw(btn, { BackgroundTransparency = 0.6, BackgroundColor3 = Theme.Card }, 0.12) end end)
+	btn.MouseLeave:Connect(function() if self.Current ~= tab then tw(btn, { BackgroundTransparency = 1 }, 0.12) end end)
+	btn.Activated:Connect(function() self:SelectTab(tab) end)
+	table.insert(self.AllTabs, tab)
+	if not system then table.insert(self.Tabs, tab) end
+	if not self.Current and not system then self:SelectTab(tab) end
+	return tab
+end
+function Win:CreateTab(o) return self:_makeTab(o, false) end
+
+function Win:SelectTab(tab)
+	if self.Current == tab then return end
+	self.Current = tab
+	self:ClosePopup()
+	for _, t in ipairs(self.AllTabs) do
+		if t ~= tab then t.Page.Visible = false end
+		t:_paint(true)
+	end
+	tab.Page.Position = UDim2.fromOffset(0, 14)
+	tab.Page.Visible = true
+	tw(tab.Page, { Position = UDim2.fromOffset(0, 0) }, 0.3)
+	self.HTitle.Text = tab.Title
+	self.HDesc.Text = tab.Desc
+end
+
+local function applySearch(win, q)
+	q = (q or ""):lower()
+	local first
+	for _, tab in ipairs(win.AllTabs) do
+		local any = false
+		for _, e in ipairs(tab.Elements) do
+			e.matched = q == "" or e.text:find(q, 1, true) ~= nil
+			e.card.Visible = e.matched and not e.hidden
+			if e.matched then any = true end
+		end
+		for _, s in ipairs(tab.Sections) do s.Visible = q == "" end
+		tab.Button.Visible = q == "" or any
+		if any and not first then first = tab end
+	end
+	for _, sp in ipairs(win.Separators) do sp.Visible = q == "" end
+	if q ~= "" and first and (not win.Current or not win.Current.Button.Visible) then win:SelectTab(first) end
+end
+
+local function fmtTime(s)
+	s = math.max(math.floor(s), 0)
+	local d, h, m = math.floor(s / 86400), math.floor(s % 86400 / 3600), math.floor(s % 3600 / 60)
+	if d > 0 then return string.format("%dh %dj %dm", d, h, m) end
+	return string.format("%dj %dm %dd", h, m, s % 60)
+end
+
+-- ---------- tab bawaan: Info + Settings
+local function buildSystemTabs(win, lib)
+	local info = win:_makeTab({ Title = "Info", Icon = "info", Description = "Key, Discord, dan report bug" }, true)
+	info:CreateSection("Key")
+	local keyLbl = info:CreateLabel({ Title = "Status Key", Icon = "key-round", Description = "-" })
+	info:CreateSection("Discord Community")
+	local dMem = info:CreateLabel({ Title = "Member", Icon = "users", Description = "memuat..." })
+	local dOn = info:CreateLabel({ Title = "Online", Icon = "wifi", Description = "memuat..." })
+	local dOff = info:CreateLabel({ Title = "Offline", Icon = "wifi-off", Description = "memuat..." })
+	local function refreshDiscord()
+		dMem:SetDescription("memuat..."); dOn:SetDescription("memuat..."); dOff:SetDescription("memuat...")
+		task.spawn(function()
+			local d = lib:FetchDiscord()
+			if win.Destroyed then return end
+			if d then
+				dMem:SetDescription(tostring(d.Members)); dOn:SetDescription(tostring(d.Online)); dOff:SetDescription(tostring(d.Offline))
+			else
+				dMem:SetDescription("gagal memuat"); dOn:SetDescription("-"); dOff:SetDescription("-")
+			end
+		end)
+	end
+	info:CreateButton({ Title = "Refresh Discord", Icon = "refresh-cw", Description = "Ambil jumlah member online / offline terbaru", ButtonText = "Refresh", Callback = refreshDiscord })
+	info:CreateButton({ Title = "Join Discord", Icon = "message-circle", Description = Melow.Config.Discord, ButtonText = "Copy Link", Callback = function()
+		copy(Melow.Config.Discord)
+		win:Notify({ Title = "Link Discord disalin", Description = Melow.Config.Discord, Type = "success" })
+	end })
+	task.defer(refreshDiscord)
+
+	info:CreateSection("Report Bug")
+	local featDD = info:CreateDropdown({ Title = "Pilih Fitur", Icon = "bug", Description = "Fitur yang bermasalah", Placeholder = "Pilih fitur...", Options = function()
+		local l = {}
+		for _, tab in ipairs(win.Tabs) do
+			for _, e in ipairs(tab.Elements) do if e.title ~= "" then l[#l + 1] = tab.Title .. " > " .. e.title end end
+		end
+		l[#l + 1] = "Lainnya"
+		return l
+	end })
+	local bugBox = info:CreateInput({ Title = "Jelaskan Bug", Icon = "message-square", Description = "Apa yang error / tidak jalan?", Placeholder = "Tulis di sini..." })
+	info:CreateButton({ Title = "Kirim Report", Icon = "send", Description = "Dikirim ke developer lewat webhook (maks 1x / 30 detik)", ButtonText = "Kirim", Callback = function()
+		local feat = featDD:Get()
+		if not feat then win:Notify({ Title = "Pilih fitur dulu", Type = "warning" }) return end
+		local ok, why = lib:SendReport(feat, bugBox:Get(), win.Title)
+		if ok then
+			win:Notify({ Title = "Report terkirim", Description = "Terima kasih!", Type = "success" })
+			bugBox:Set("", true)
+		else
+			win:Notify({ Title = "Gagal", Description = tostring(why), Type = "error" })
+		end
+	end })
+
+	local set = win:_makeTab({ Title = "Settings", Icon = "settings", Description = "Tema, tombol buka/tutup, dan config" }, true)
+	set:CreateSection("Tampilan")
+	win.ThemeFlag = set:CreateDropdown({ Title = "Tema", Icon = "palette", Description = "25 tema (juga bisa dari tombol palet di kanan atas)", Options = ThemeOrder, Default = Theme.Name, Searchable = true, Callback = function(v) win:SetTheme(v) end })
+	set:CreateSlider({ Title = "Ukuran UI", Icon = "scaling", Description = "Skala jendela", Min = 70, Max = 130, Default = 100, Suffix = "%", Callback = function(v)
+		win.UIScaleVal = v / 100
+		win.Scale.Scale = win.UIScaleVal
+	end })
+	set:CreateToggle({ Title = "Notifikasi", Icon = "bell", Description = "Tampilkan notifikasi di pojok kanan bawah", Default = true, CallInit = false, Callback = function(v) win.NotifyEnabled = v end })
+	set:CreateKeybind({ Title = "Tombol Buka / Tutup", Icon = "keyboard", Description = "Tekan untuk mengganti", Default = win.ToggleKey, Changed = function(k) if k then win.ToggleKey = k end end })
+	set:CreateSection("Config")
+	local cfgName = set:CreateInput({ Title = "Nama Config", Icon = "file", Description = "Disimpan di folder " .. Melow.Config.Folder, Default = "default" })
+	set:CreateButton({ Title = "Simpan Config", Icon = "save", ButtonText = "Save", Callback = function()
+		local ok = win:SaveConfig(cfgName:Get())
+		win:Notify({ Title = ok and "Config disimpan" or "Gagal menyimpan", Description = ok and cfgName:Get() or "Executor tidak mendukung writefile", Type = ok and "success" or "error" })
+	end })
+	set:CreateButton({ Title = "Muat Config", Icon = "folder-open", ButtonText = "Load", Callback = function()
+		local ok = win:LoadConfig(cfgName:Get())
+		win:Notify({ Title = ok and "Config dimuat" or "Config tidak ditemukan", Description = cfgName:Get(), Type = ok and "success" or "warning" })
+	end })
+	set:CreateSection("Lainnya")
+	set:CreateButton({ Title = "Tutup Script", Icon = "power", Description = "Hapus UI sepenuhnya", ButtonText = "Unload", Callback = function() win:Destroy() end })
+
+	-- update masa key tiap detik
+	task.spawn(function()
+		while not win.Destroyed do
+			local ki = lib.KeyInfo
+			if ki then
+				local masked = ki.Key:sub(1, #Melow.Config.Prefix + 3) .. string.rep("•", 6)
+				local rem = ki.Expires and fmtTime(ki.Expires - os.time()) or "Tanpa batas"
+				keyLbl:SetDescription(masked .. "   |   Sisa: " .. rem)
+			else
+				keyLbl:SetDescription("Tidak ada key")
+			end
+			task.wait(1)
+		end
+	end)
+end
+
+-- ============================================================ CREATE WINDOW
+function Melow:CreateWindow(o)
+	o = o or {}
+	if Melow.Config.RequireKey ~= false and not self.KeyOk then
+		warn("[Melow] Key belum valid, UI tidak dibuka. Pakai Lib:CreateKeySystem dulu.")
+		return nil
+	end
+	if o.Theme then setTheme(o.Theme) end
+	local win = setmetatable({ Lib = self, Tabs = {}, AllTabs = {}, Separators = {}, Flags = {}, Conns = {}, PopConns = {}, Visible = true, NotifyEnabled = true, TabOrder = 0, UIScaleVal = 1,
+		ToggleKey = o.ToggleKey or Enum.KeyCode.RightShift, Title = tostring(o.Title or "Melow Hub"), Subtitle = tostring(o.Subtitle or o.Game or "") }, Win)
+	local gui = newGui()
+	win.Gui = gui
+	table.insert(self.Guis, gui)
+	table.insert(self.Windows, win)
+
+	local vp = viewport()
+	local size = o.Size or Vector2.new(640, 430)
+	size = Vector2.new(math.min(size.X, vp.X - 24), math.min(size.Y, vp.Y - 70))
+	local SW = size.X < 520 and 150 or 188
+	local logoId = asImage(o.Icon or Melow.Config.Logo)
+
+	win._toast = makeToaster(gui, function() return win.NotifyEnabled end)
+
+	-- ===== jendela
+	local main = new("CanvasGroup", { Name = "Main", AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5), Size = UDim2.fromOffset(size.X, size.Y), BorderSizePixel = 0, GroupTransparency = 1, ZIndex = 1 }, gui)
+	round(main, 16)
+	local mst = stroke(main, nil, 1.2)
+	local scale = new("UIScale", { Scale = 0.92 }, main)
+	reg(main, function(t, a) col(main, { BackgroundColor3 = t.Bg }, a); col(mst, { Color = t.Stroke }, a) end)
+	win.Main, win.Scale = main, scale
+
+	-- ===== sidebar
+	local side = new("Frame", { Size = UDim2.new(0, SW, 1, 0), BorderSizePixel = 0 }, main)
+	reg(side, function(t, a) col(side, { BackgroundColor3 = t.Panel }, a) end)
+	local prof = new("Frame", { Position = UDim2.fromOffset(10, 10), Size = UDim2.new(1, -20, 0, 62), BorderSizePixel = 0, ClipsDescendants = true }, side)
+	round(prof, 12)
+	reg(prof, function(t, a) col(prof, { BackgroundColor3 = t.Card }, a) end)
+	local tint = new("Frame", { Size = UDim2.fromScale(1, 1), BackgroundColor3 = Color3.new(1, 1, 1), BackgroundTransparency = 0.78, BorderSizePixel = 0 }, prof)
+	accentGradient(tint, 35)
+	new("ImageLabel", { BackgroundTransparency = 1, Position = UDim2.fromOffset(10, 11), Size = UDim2.fromOffset(40, 40), Image = logoId, ScaleType = Enum.ScaleType.Fit }, prof)
+	local pt = new("TextLabel", { BackgroundTransparency = 1, Position = UDim2.fromOffset(58, 13), Size = UDim2.new(1, -62, 0, 18), Text = win.Title, Font = Enum.Font.GothamBold, TextSize = 14, TextXAlignment = Enum.TextXAlignment.Left, TextTruncate = Enum.TextTruncate.AtEnd }, prof)
+	local ps = new("TextLabel", { BackgroundTransparency = 1, Position = UDim2.fromOffset(58, 33), Size = UDim2.new(1, -62, 0, 16), Text = win.Subtitle ~= "" and ("[ " .. win.Subtitle .. " ]") or ("v" .. Melow.Version), Font = Enum.Font.Gotham, TextSize = 11, TextXAlignment = Enum.TextXAlignment.Left, TextTruncate = Enum.TextTruncate.AtEnd }, prof)
+	reg(prof, function(t, a) col(pt, { TextColor3 = t.Text }, a); col(ps, { TextColor3 = t.Sub }, a) end)
+
+	local sbox = new("Frame", { Position = UDim2.fromOffset(10, 80), Size = UDim2.new(1, -20, 0, 34), BorderSizePixel = 0 }, side)
+	round(sbox, 10)
+	local sst = stroke(sbox)
+	icon(sbox, "search", 16, "Sub", { AnchorPoint = Vector2.new(0, 0.5), Position = UDim2.new(0, 10, 0.5, 0) })
+	local search = new("TextBox", { BackgroundTransparency = 1, Position = UDim2.fromOffset(34, 0), Size = UDim2.new(1, -40, 1, 0), PlaceholderText = "Search...", Text = "", ClearTextOnFocus = false, Font = Enum.Font.Gotham, TextSize = 13, TextXAlignment = Enum.TextXAlignment.Left }, sbox)
+	reg(sbox, function(t, a) col(sbox, { BackgroundColor3 = t.Card }, a); col(sst, { Color = t.Stroke }, a); col(search, { TextColor3 = t.Text, PlaceholderColor3 = t.Sub }, a) end)
+	search:GetPropertyChangedSignal("Text"):Connect(function() applySearch(win, search.Text) end)
+
+	local tabList = new("ScrollingFrame", { Position = UDim2.fromOffset(8, 122), Size = UDim2.new(1, -16, 1, -232), BackgroundTransparency = 1, BorderSizePixel = 0, CanvasSize = UDim2.new(), AutomaticCanvasSize = Enum.AutomaticSize.Y, ScrollBarThickness = 0 }, side)
+	new("UIListLayout", { SortOrder = Enum.SortOrder.LayoutOrder, Padding = UDim.new(0, 4) }, tabList)
+	win.TabList = tabList
+	local sysList = new("Frame", { AnchorPoint = Vector2.new(0, 1), Position = UDim2.new(0, 8, 1, -26), Size = UDim2.new(1, -16, 0, 84), BackgroundTransparency = 1 }, side)
+	new("UIListLayout", { SortOrder = Enum.SortOrder.LayoutOrder, Padding = UDim.new(0, 4) }, sysList)
+	win.SysList = sysList
+	local statL = new("TextLabel", { BackgroundTransparency = 1, AnchorPoint = Vector2.new(0, 1), Position = UDim2.new(0, 12, 1, -6), Size = UDim2.new(1, -20, 0, 16), Text = "FPS - | Ping -", Font = Enum.Font.Gotham, TextSize = 10, TextXAlignment = Enum.TextXAlignment.Left }, side)
+	reg(statL, function(t, a) col(statL, { TextColor3 = t.Sub }, a) end)
+
+	-- ===== konten
+	local content = new("Frame", { Position = UDim2.fromOffset(SW, 0), Size = UDim2.new(1, -SW, 1, 0), BackgroundTransparency = 1, ClipsDescendants = true }, main)
+	local header = new("Frame", { Size = UDim2.new(1, 0, 0, 58), BackgroundTransparency = 1, Active = true }, content)
+	local ht = new("TextLabel", { BackgroundTransparency = 1, Position = UDim2.fromOffset(16, 9), Size = UDim2.new(1, -110, 0, 22), Text = "", Font = Enum.Font.GothamBold, TextSize = 17, TextXAlignment = Enum.TextXAlignment.Left, TextTruncate = Enum.TextTruncate.AtEnd }, header)
+	local hd = new("TextLabel", { BackgroundTransparency = 1, Position = UDim2.fromOffset(16, 32), Size = UDim2.new(1, -110, 0, 16), Text = "", Font = Enum.Font.Gotham, TextSize = 11, TextXAlignment = Enum.TextXAlignment.Left, TextTruncate = Enum.TextTruncate.AtEnd }, header)
+	reg(header, function(t, a) col(ht, { TextColor3 = t.Text }, a); col(hd, { TextColor3 = t.Sub }, a) end)
+	win.HTitle, win.HDesc = ht, hd
+	local function headBtn(iname, xOff)
+		local b = new("TextButton", { AutoButtonColor = false, Text = "", AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, xOff, 0.5, 0), Size = UDim2.fromOffset(34, 34), BorderSizePixel = 0 }, header)
+		round(b, 10)
+		local s = stroke(b)
+		reg(b, function(t, a) col(b, { BackgroundColor3 = t.Card }, a); col(s, { Color = t.Stroke }, a) end)
+		icon(b, iname, 18, "Text", { AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5) })
+		b.MouseEnter:Connect(function() tw(s, { Color = Theme.A }, 0.12) end)
+		b.MouseLeave:Connect(function() tw(s, { Color = Theme.Stroke }, 0.12) end)
+		return b
+	end
+	local closeBtn = headBtn("x", -12)
+	local themeBtn = headBtn("palette", -52)
+	closeBtn.Activated:Connect(function() win:SetOpen(false) end)
+	themeBtn.Activated:Connect(function() win:OpenThemePicker(themeBtn) end)
+	local hline = new("Frame", { Position = UDim2.fromOffset(0, 58), Size = UDim2.new(1, 0, 0, 1), BorderSizePixel = 0 }, content)
+	reg(hline, function(t, a) col(hline, { BackgroundColor3 = t.Stroke }, a) end)
+	local pages = new("Frame", { Position = UDim2.fromOffset(0, 59), Size = UDim2.new(1, 0, 1, -59), BackgroundTransparency = 1, ClipsDescendants = true }, content)
+	win.Pages = pages
+	local vline = new("Frame", { Position = UDim2.fromOffset(SW, 0), Size = UDim2.new(0, 1, 1, 0), BorderSizePixel = 0 }, main)
+	reg(vline, function(t, a) col(vline, { BackgroundColor3 = t.Stroke }, a) end)
+
+	-- ===== overlay (popup) + pill
+	win.Overlay = new("Frame", { BackgroundTransparency = 1, Size = UDim2.fromScale(1, 1), ZIndex = 10 }, gui)
+	local pill = new("Frame", { AnchorPoint = Vector2.new(0.5, 0), Position = UDim2.new(0.5, 0, 0, 10), Size = UDim2.fromOffset(186, 42), BorderSizePixel = 0, ZIndex = 5, Active = true }, gui)
+	round(pill, 21)
+	local pst = stroke(pill)
+	reg(pill, function(t, a) col(pill, { BackgroundColor3 = t.Panel }, a); col(pst, { Color = t.Stroke }, a) end)
+	new("ImageLabel", { BackgroundTransparency = 1, Position = UDim2.fromOffset(12, 6), Size = UDim2.fromOffset(30, 30), Image = logoId, ScaleType = Enum.ScaleType.Fit, ZIndex = 6 }, pill)
+	local pl = new("TextLabel", { BackgroundTransparency = 1, Position = UDim2.fromOffset(50, 0), Size = UDim2.new(1, -86, 1, 0), Text = win.Title, Font = Enum.Font.GothamBold, TextSize = 14, TextXAlignment = Enum.TextXAlignment.Left, TextTruncate = Enum.TextTruncate.AtEnd, ZIndex = 6 }, pill)
+	reg(pl, function(t, a) col(pl, { TextColor3 = t.Text }, a) end)
+	local dot = new("Frame", { AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, -16, 0.5, 0), Size = UDim2.fromOffset(14, 14), BackgroundColor3 = Color3.fromRGB(80, 220, 150), BorderSizePixel = 0, ZIndex = 6 }, pill)
+	round(dot, 7)
+	win.Dot = dot
+	makeDraggable(win, pill, pill, function() win:Toggle() end)
+	makeDraggable(win, header, main)
+	makeDraggable(win, prof, main)
+
+	-- tombol buka/tutup
+	win:Bind(UIS.InputBegan, function(i, gp)
+		if gp or win.Listening or UIS:GetFocusedTextBox() then return end
+		if i.KeyCode == win.ToggleKey then win:Toggle() end
+	end)
+
+	-- FPS + Ping
+	local frames, lastT = 0, os.clock()
+	win:Bind(RunService.RenderStepped, function() frames += 1 end)
+	task.spawn(function()
+		while not win.Destroyed do
+			task.wait(0.5)
+			local now = os.clock()
+			local fps = math.floor(frames / math.max(now - lastT, 0.001) + 0.5)
+			frames, lastT = 0, now
+			local ping = "-"
+			pcall(function() ping = math.floor(Stats.Network.ServerStatsItem["Data Ping"]:GetValue()) .. " ms" end)
+			statL.Text = "FPS " .. fps .. "  |  Ping " .. ping
+		end
+	end)
+
+	buildSystemTabs(win, self)
+	win:SetOpen(true)
+	task.spawn(function() self:SendExecute(win.Title) end)
+	return win
+end
+
+-- ============================================================ KEY SYSTEM
+local function keyPath() return Melow.Config.Folder .. "/key.json" end
+local function readSavedKey()
+	if not (readfile and isfile) then return nil end
+	local ok, res = pcall(function()
+		if isfile(keyPath()) then return HttpService:JSONDecode(readfile(keyPath())) end
+	end)
+	if ok and type(res) == "table" and res.key and res.ts then return res end
+end
+local function writeSavedKey(key, ts)
+	if not writefile then return end
+	ensureFolder()
+	pcall(writefile, keyPath(), HttpService:JSONEncode({ key = key, ts = ts }))
+end
+
+function Melow.new()
+	local lib = setmetatable({ KeyOk = false, Guis = {}, Windows = {} }, Melow)
+	env.__MelowLib = lib
+	return lib
+end
+
+-- Cek format key: harus diawali "Melow-". (Pengecekan sisi-client saja, bukan keamanan sungguhan.)
+function Melow:ValidateKey(text)
+	text = (tostring(text or ""):gsub("%s", ""))
+	local cfg = Melow.Config
+	if #text < cfg.MinKeyLength or text:sub(1, #cfg.Prefix) ~= cfg.Prefix then return false, "invalid" end
+	local now = os.time()
+	local started = now
+	local saved = readSavedKey()
+	if saved and saved.key == text then started = saved.ts end
+	if cfg.KeyDuration > 0 and now - started >= cfg.KeyDuration then return false, "expired" end
+	self.KeyOk = true
+	self.KeyInfo = { Key = text, Started = started, Expires = cfg.KeyDuration > 0 and (started + cfg.KeyDuration) or nil }
+	writeSavedKey(text, started)
+	return true
+end
+
+local SOCIAL_ICON = { discord = "message-circle", youtube = "youtube", tiktok = "music", telegram = "send", website = "globe", instagram = "instagram", github = "github" }
+
+function Melow:CreateKeySystem(o)
+	o = o or {}
+	if o.Theme then setTheme(o.Theme) end
+	local lib = self
+	local gui = newGui()
+	table.insert(self.Guis, gui)
+	local toast = makeToaster(gui)
+	local vp = viewport()
+	local W = math.min(o.Width or 380, vp.X - 30)
+
+	local dim = new("Frame", { Size = UDim2.fromScale(1, 1), BackgroundColor3 = Color3.new(0, 0, 0), BackgroundTransparency = 1, BorderSizePixel = 0, Active = true }, gui)
+	tw(dim, { BackgroundTransparency = 0.45 }, 0.4)
+	local card = new("Frame", { AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5), Size = UDim2.fromOffset(W, 0), AutomaticSize = Enum.AutomaticSize.Y, BorderSizePixel = 0 }, dim)
+	round(card, 18)
+	local cst = stroke(card, nil, 1.2)
+	reg(card, function(t, a) col(card, { BackgroundColor3 = t.Panel }, a); col(cst, { Color = t.Stroke }, a) end)
+	local scale = new("UIScale", { Scale = 0.9 }, card)
+	tw(scale, { Scale = 1 }, 0.45, Enum.EasingStyle.Back)
+	pad(card, 22, 22, 22, 22)
+	new("UIListLayout", { SortOrder = Enum.SortOrder.LayoutOrder, Padding = UDim.new(0, 10), HorizontalAlignment = Enum.HorizontalAlignment.Center }, card)
+
+	local logoRow = new("Frame", { BackgroundTransparency = 1, Size = UDim2.new(1, 0, 0, 62), LayoutOrder = 1 }, card)
+	new("ImageLabel", { BackgroundTransparency = 1, AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5), Size = UDim2.fromOffset(58, 58), Image = asImage(o.Icon or Melow.Config.Logo), ScaleType = Enum.ScaleType.Fit }, logoRow)
+	local tl = new("TextLabel", { BackgroundTransparency = 1, Size = UDim2.new(1, 0, 0, 26), Text = tostring(o.Title or "Authentication"), Font = Enum.Font.GothamBold, TextSize = 21, LayoutOrder = 2 }, card)
+	local sl = new("TextLabel", { BackgroundTransparency = 1, Size = UDim2.new(1, 0, 0, 16), Text = tostring(o.Subtitle or "Masukkan key Melow untuk melanjutkan"), Font = Enum.Font.Gotham, TextSize = 12, LayoutOrder = 3 }, card)
+	reg(card, function(t, a) col(tl, { TextColor3 = t.Text }, a); col(sl, { TextColor3 = t.Sub }, a) end)
+
+	local boxF = new("Frame", { Size = UDim2.new(1, 0, 0, 42), BorderSizePixel = 0, LayoutOrder = 4 }, card)
+	round(boxF, 10)
+	local bst = stroke(boxF)
+	icon(boxF, "key-round", 18, "A", { AnchorPoint = Vector2.new(0, 0.5), Position = UDim2.new(0, 12, 0.5, 0) })
+	local box = new("TextBox", { BackgroundTransparency = 1, Position = UDim2.fromOffset(40, 0), Size = UDim2.new(1, -48, 1, 0), PlaceholderText = "Enter your key...", Text = "", ClearTextOnFocus = false, Font = Enum.Font.GothamMedium, TextSize = 13, TextXAlignment = Enum.TextXAlignment.Left }, boxF)
+	reg(boxF, function(t, a) col(boxF, { BackgroundColor3 = t.Card }, a); col(bst, { Color = t.Stroke }, a); col(box, { TextColor3 = t.Text, PlaceholderColor3 = t.Sub }, a) end)
+	box.Focused:Connect(function() tw(bst, { Color = Theme.A }, 0.15) end)
+	box.FocusLost:Connect(function() tw(bst, { Color = Theme.Stroke }, 0.15) end)
+
+	local function kBtn(text, iname, primary, cb, parent, order, size)
+		local b = new("TextButton", { AutoButtonColor = false, Text = "", Size = size or UDim2.new(1, 0, 0, 40), BorderSizePixel = 0, LayoutOrder = order or 0, BackgroundColor3 = Color3.new(1, 1, 1) }, parent or card)
+		round(b, 10)
+		local st = stroke(b)
+		local lbl = new("TextLabel", { BackgroundTransparency = 1, Size = UDim2.fromScale(1, 1), Text = text, Font = Enum.Font.GothamBold, TextSize = 13 }, b)
+		if iname then icon(b, iname, 16, primary and "_dark" or "A", { AnchorPoint = Vector2.new(0, 0.5), Position = UDim2.new(0, 14, 0.5, 0) }) end
+		if primary then
+			accentGradient(b, 0)
+			st.Transparency = 1
+			lbl.TextColor3 = DARK_TXT
+		else
+			reg(b, function(t, a) col(b, { BackgroundColor3 = t.Card }, a); col(st, { Color = t.Stroke }, a); col(lbl, { TextColor3 = t.Text }, a) end)
+		end
+		b.Activated:Connect(function() safe(cb) end)
+		return b
+	end
+
+	local KS = { _dead = false }
+	local busy = false
+	local function check()
+		if busy or KS._dead then return end
+		busy = true
+		local ok, why = lib:ValidateKey(box.Text)
+		if ok then
+			toast({ Title = "Key valid", Description = "Selamat datang!", Type = "success", Duration = 2 })
+			task.wait(0.6)
+			KS:Destroy()
+			safe(o.OnSuccess)
+		else
+			toast({ Title = why == "expired" and "Key sudah expired" or "Key tidak valid", Description = "Ambil key lewat tombol Get Key", Type = "error" })
+		end
+		busy = false
+	end
+	kBtn("Check Key", "circle-check", true, check, card, 5)
+	local row = new("Frame", { BackgroundTransparency = 1, Size = UDim2.new(1, 0, 0, 40), LayoutOrder = 6 }, card)
+	new("UIListLayout", { FillDirection = Enum.FillDirection.Horizontal, Padding = UDim.new(0, 8), SortOrder = Enum.SortOrder.LayoutOrder }, row)
+	kBtn("Get Key", "key-round", false, function()
+		copy(Melow.Config.GetKeyLink)
+		toast({ Title = "Link Get Key disalin", Description = Melow.Config.GetKeyLink, Type = "success" })
+	end, row, 1, UDim2.new(0.5, -4, 1, 0))
+	kBtn("Premium Key", "crown", false, function()
+		copy(Melow.Config.PremiumLink)
+		toast({ Title = "Link Premium disalin", Description = Melow.Config.PremiumLink, Type = "success" })
+	end, row, 2, UDim2.new(0.5, -4, 1, 0))
+
+	local socials = new("Frame", { BackgroundTransparency = 1, Size = UDim2.new(1, 0, 0, 36), LayoutOrder = 7 }, card)
+	new("UIListLayout", { FillDirection = Enum.FillDirection.Horizontal, Padding = UDim.new(0, 8), SortOrder = Enum.SortOrder.LayoutOrder, HorizontalAlignment = Enum.HorizontalAlignment.Center }, socials)
+	local extraN = 0
+
+	function KS:GetText() return box.Text end
+	function KS:SetText(s) box.Text = tostring(s or "") end
+	function KS:Notify(x) toast(x) end
+	function KS:CreateSocialButton(b)
+		b = b or {}
+		local typ = tostring(b.Type or "Link")
+		kBtn(typ, SOCIAL_ICON[typ:lower()] or "link", false, function()
+			if b.Link then copy(b.Link) end
+			toast({ Title = typ .. " link disalin", Description = tostring(b.Link or ""), Type = "success", Duration = 3 })
+		end, socials, b.Order or 1, UDim2.new(0, 120, 1, 0))
+	end
+	function KS:CreateButton(b)
+		b = b or {}
+		extraN += 1
+		kBtn(tostring(b.Description or b.Title or "Button"), b.Icon, b.Primary == true, b.Callback, card, 10 + extraN)
+	end
+	function KS:Destroy()
+		if self._dead then return end
+		self._dead = true
+		tw(scale, { Scale = 0.9 }, 0.2)
+		tw(dim, { BackgroundTransparency = 1 }, 0.25)
+		task.delay(0.28, function() gui:Destroy() end)
+	end
+
+	KS:CreateSocialButton({ Type = "Discord", Link = Melow.Config.Discord, Order = 1 })
+	local dur = Melow.Config.KeyDuration
+	if dur > 0 then
+		local ft = new("TextLabel", { BackgroundTransparency = 1, Size = UDim2.new(1, 0, 0, 14), Text = "Key berlaku " .. (dur >= 3600 and (math.floor(dur / 3600) .. " jam") or (math.floor(dur / 60) .. " menit")) .. " sejak pertama dipakai", Font = Enum.Font.Gotham, TextSize = 10, LayoutOrder = 99 }, card)
+		reg(ft, function(t, a) col(ft, { TextColor3 = t.Sub }, a) end)
+	end
+
+	-- key tersimpan: isi otomatis; kalau OnSuccess diberikan, langsung masuk
+	local saved = readSavedKey()
+	if saved and type(saved.key) == "string" then
+		box.Text = saved.key
+		if o.AutoLogin ~= false and o.OnSuccess then task.delay(0.9, check) end
+	end
+	return KS
+end
+
+function Melow:Destroy()
+	for _, w in ipairs(self.Windows or {}) do pcall(function() w:Destroy() end) end
+	for _, g in ipairs(self.Guis or {}) do pcall(function() g:Destroy() end) end
+	if env.__MelowLib == self then env.__MelowLib = nil end
+end
+
+-- util publik
+Melow.SetTheme = function(_, name) return setTheme(name) end
+Melow.Copy = copy
+
+return Melow
